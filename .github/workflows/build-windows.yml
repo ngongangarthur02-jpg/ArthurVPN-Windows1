@@ -11,7 +11,7 @@ permissions:
 jobs:
   build:
     runs-on: windows-2022
-    timeout-minutes: 40
+    timeout-minutes: 45
     defaults:
       run:
         shell: bash
@@ -55,16 +55,14 @@ jobs:
           V="$(sed -n 's/^val appVersion = "\(.*\)"/\1/p' "$PROJECT_DIR/build.gradle.kts" | head -1)"
           echo "APP_VERSION=$V" >> "$GITHUB_ENV"
 
-      # Version portable (dossier avec ARTHUR VPN.exe) : ne demande aucun outil supplémentaire.
-      - name: Compiler l'application
+      # Toute la logique de compilation est dans le projet (ci/build.sh) : une mise à jour du zip suffit.
+      - name: Compiler (application + installateur)
         working-directory: ${{ env.PROJECT_DIR }}
         env:
           API_BASE: ${{ vars.API_BASE }}
           API_PUBKEY: ${{ vars.API_PUBKEY }}
           COMMUNITY_URL: ${{ vars.COMMUNITY_URL }}
-        run: |
-          set -o pipefail
-          gradle createDistributable --no-daemon --console=plain 2>&1 | tee build.log
+        run: bash ci/build.sh
 
       # En cas d'échec : affiche seulement les vraies erreurs, en haut de la page du run.
       - name: Résumé des erreurs
@@ -78,35 +76,10 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
           grep -E '^e: ' "$PROJECT_DIR/build.log" | head -20 | while read -r l; do echo "::error::$l"; done || true
 
-      - name: Zipper la version portable
-        run: |
-          OUT="ARTHUR-VPN-Windows-v${APP_VERSION}.zip"
-          (cd "$PROJECT_DIR/build/compose/binaries/main/app" && 7z a -tzip "$GITHUB_WORKSPACE/$OUT" "ARTHUR VPN" > /dev/null)
-          ls -l "$GITHUB_WORKSPACE/$OUT"
-
-      # Installateur (.exe) : essayé en plus ; s'il échoue, la version portable reste disponible.
-      - name: Compiler l'installateur
-        continue-on-error: true
-        working-directory: ${{ env.PROJECT_DIR }}
-        env:
-          API_BASE: ${{ vars.API_BASE }}
-          API_PUBKEY: ${{ vars.API_PUBKEY }}
-          COMMUNITY_URL: ${{ vars.COMMUNITY_URL }}
-        run: gradle packageExe --no-daemon --console=plain
-
-      - name: Rassembler les fichiers
-        run: |
-          mkdir -p dist
-          cp "ARTHUR-VPN-Windows-v${APP_VERSION}.zip" dist/
-          for f in "$PROJECT_DIR"/build/compose/binaries/main/exe/*.exe; do
-            [ -f "$f" ] && cp "$f" "dist/ARTHUR-VPN-Setup-v${APP_VERSION}.exe"
-          done
-          ls -l dist
-
       - uses: actions/upload-artifact@v4
         with:
           name: ARTHUR-VPN-Windows-v${{ env.APP_VERSION }}
-          path: dist/*
+          path: ${{ env.PROJECT_DIR }}/dist/*
           if-no-files-found: error
 
       - name: Publier dans Releases
@@ -117,14 +90,13 @@ jobs:
           NOTES="$(awk -v v="## ${APP_VERSION}" '$0==v{f=1;next} /^## /{if(f)exit} f' "$PROJECT_DIR/CHANGELOG.md")"
           [ -n "$NOTES" ] || NOTES="Version ${APP_VERSION}"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" dist/* --clobber
+            gh release upload "$TAG" "$PROJECT_DIR"/dist/* --clobber
           else
-            gh release create "$TAG" dist/* --title "ARTHUR VPN Windows ${APP_VERSION}" --notes "$NOTES" --target "$GITHUB_SHA"
+            gh release create "$TAG" "$PROJECT_DIR"/dist/* --title "ARTHUR VPN Windows ${APP_VERSION}" --notes "$NOTES" --target "$GITHUB_SHA"
           fi
           {
             echo "## Téléchargement"
             echo "- Dépôt → Releases → **ARTHUR VPN Windows ${APP_VERSION}**"
-            echo "- Version portable : ARTHUR-VPN-Windows-v${APP_VERSION}.zip (décompresser, lancer « ARTHUR VPN.exe »)"
-            echo "- Installateur : ARTHUR-VPN-Setup-v${APP_VERSION}.exe (s'il a pu être créé)"
+            echo "- Installateur : ARTHUR-VPN-Setup-v${APP_VERSION}.exe (double-clic, s'installe sans droits administrateur)"
+            echo "- Version portable : ARTHUR-VPN-Windows-v${APP_VERSION}.zip"
           } >> "$GITHUB_STEP_SUMMARY"
-
