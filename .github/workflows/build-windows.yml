@@ -100,3 +100,19 @@ jobs:
             echo "- Installateur : ARTHUR-VPN-Setup-v${APP_VERSION}.exe (double-clic, s'installe sans droits administrateur)"
             echo "- Version portable : ARTHUR-VPN-Windows-v${APP_VERSION}.zip"
           } >> "$GITHUB_STEP_SUMMARY"
+
+      # Copie aussi l'installateur sous un nom FIXE dans une release "latest" : c'est ce lien que
+      # le site web utilise pour le bouton de téléchargement, il ne change jamais d'une version à l'autre.
+      - name: Publier la copie "latest" (pour le site web)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          SRC="$PROJECT_DIR/dist/ARTHUR-VPN-Setup-v${APP_VERSION}.exe"
+          if [ -f "$SRC" ]; then
+            FILE="$RUNNER_TEMP/ARTHUR-VPN-windows-setup.exe"
+            cp "$SRC" "$FILE"
+            gh release view latest >/dev/null 2>&1 || gh release create latest --title "Dernière version" --notes "Toujours la dernière version disponible. Utilisé par le site web pour le téléchargement." --target "$GITHUB_SHA"
+            gh release upload latest "$FILE" --clobber
+          else
+            echo "::warning::Installateur introuvable ($SRC) ; la copie \"latest\" n'a pas été mise à jour."
+          fi
